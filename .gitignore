@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.cache/
+downloads/
+clean/
+queue.jsonl
+results.jsonl
+.queue.lock
+.pipeline.lock
+uv.lock
+telegram_whitelist.txt

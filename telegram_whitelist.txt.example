@@ -1,0 +1,9 @@
+# One entry per line.
+# Supported formats:
+# - Telegram user id (recommended), e.g. 123456789
+# - Telegram username, e.g. my_username or @my_username
+#
+# If this file has no user entries (empty or only comments), bot accepts messages from everyone.
+
+# 168702783
+# @my_username
