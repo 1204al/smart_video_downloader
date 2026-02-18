@@ -11,6 +11,7 @@ results.jsonl
 .pipeline.lock
 uv.lock
 telegram_whitelist.txt
+app.log
 
 # OS-generated junk files (macOS / Linux / Windows)
 .DS_Store

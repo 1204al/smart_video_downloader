@@ -15,6 +15,8 @@ from input_sources import VIDEO_EXTENSIONS
 TEST_VIDEO_URL = "https://www.youtube.com/watch?v=pLtHyLlLt4Y"
 DEFAULT_SKIP_CATEGORIES = {"sponsor", "selfpromo"}
 METADATA_SUFFIX = ".sponsorblock.json"
+TEMP_DIR_PREFIX = ".tmp_"
+COMMAND_SCRIPT_SUFFIX = ".ffmpeg_commands.sh"
 
 
 def parse_args(
@@ -295,6 +297,39 @@ def safe_token(value: str) -> str:
     return token or "video"
 
 
+def is_clean_temp_artifact(path: Path) -> bool:
+    if path.is_dir() and path.name.startswith(TEMP_DIR_PREFIX):
+        return True
+    return path.is_file() and path.name.endswith(COMMAND_SCRIPT_SUFFIX)
+
+
+def sweep_clean_temp_artifacts(clean_dir: Path) -> tuple[list[Path], list[tuple[Path, str]]]:
+    removed: list[Path] = []
+    failed: list[tuple[Path, str]] = []
+    if not clean_dir.exists():
+        print(f"[cleanup] Temp sweep skipped, clean directory not found: {clean_dir}")
+        return removed, failed
+
+    for candidate in clean_dir.iterdir():
+        if not is_clean_temp_artifact(candidate):
+            continue
+        try:
+            if candidate.is_dir():
+                shutil.rmtree(candidate, ignore_errors=False)
+            else:
+                candidate.unlink(missing_ok=True)
+            removed.append(candidate)
+        except OSError as exc:
+            failed.append((candidate, str(exc)))
+
+    print(f"[cleanup] Temp sweep in {clean_dir}: removed={len(removed)} failed={len(failed)}")
+    for path in removed:
+        print(f"[cleanup] Removed temp artifact: {path}")
+    for path, error in failed:
+        print(f"[cleanup] Failed to remove temp artifact {path}: {error}")
+    return removed, failed
+
+
 def build_ffmpeg_commands(
     video_path: Path,
     keep_intervals: list[tuple[float, float]],
@@ -374,14 +409,16 @@ def run_commands(
     no_delete: bool = False,
 ) -> None:
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    for cmd in ffmpeg_cmds[:-1]:
-        subprocess.run(cmd, check=True)
-    write_concat_list(concat_list_path, part_paths)
-    subprocess.run(ffmpeg_cmds[-1], check=True)
-    if no_delete:
-        print(f"[debug-no-delete] Keeping temp directory: {tmp_dir}")
-    else:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+    try:
+        for cmd in ffmpeg_cmds[:-1]:
+            subprocess.run(cmd, check=True)
+        write_concat_list(concat_list_path, part_paths)
+        subprocess.run(ffmpeg_cmds[-1], check=True)
+    finally:
+        if no_delete:
+            print(f"[debug-no-delete] Keeping temp directory: {tmp_dir}")
+        else:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def copy_video_to_clean(video_path: Path, clean_dir: Path) -> Path:
@@ -423,6 +460,38 @@ def cleanup_after_success(
     if metadata_path and path_is_within(metadata_path, downloads_dir):
         remove_file_if_exists(metadata_path, no_delete=no_delete)
     remove_file_if_exists(command_file, no_delete=no_delete)
+
+
+def cleanup_failed_target_artifacts(
+    *,
+    output_path: Path,
+    command_file: Path | None,
+    no_delete: bool,
+) -> tuple[list[Path], list[tuple[Path, str]]]:
+    artifacts = [path for path in (command_file, output_path) if path is not None]
+    if no_delete:
+        if artifacts:
+            joined = ", ".join(str(path) for path in artifacts)
+            print(f"[debug-no-delete] Keeping target artifacts after failure: {joined}")
+        return [], []
+
+    removed: list[Path] = []
+    failed: list[tuple[Path, str]] = []
+    for artifact in artifacts:
+        existed = artifact.exists()
+        try:
+            artifact.unlink(missing_ok=True)
+            if existed:
+                removed.append(artifact)
+        except OSError as exc:
+            failed.append((artifact, str(exc)))
+
+    print(f"[cleanup] Target failure cleanup: removed={len(removed)} failed={len(failed)}")
+    for path in removed:
+        print(f"[cleanup] Removed after failure: {path}")
+    for path, error in failed:
+        print(f"[cleanup] Failed to remove after failure {path}: {error}")
+    return removed, failed
 
 
 def resolve_video_without_metadata(target: str, downloads_dir: Path) -> Path:
@@ -520,13 +589,21 @@ def process_target(
     if run:
         part_ext = video_path.suffix or ".mkv"
         part_paths = [tmp_dir / f"part_{idx:03d}{part_ext}" for idx in range(len(keep_intervals))]
-        run_commands(
-            ffmpeg_cmds,
-            tmp_dir,
-            concat_list_path,
-            part_paths,
-            no_delete=debug_no_delete,
-        )
+        try:
+            run_commands(
+                ffmpeg_cmds,
+                tmp_dir,
+                concat_list_path,
+                part_paths,
+                no_delete=debug_no_delete,
+            )
+        except Exception:
+            cleanup_failed_target_artifacts(
+                output_path=output_path,
+                command_file=command_file,
+                no_delete=debug_no_delete,
+            )
+            raise
         print(f"Clean output: {output_path}")
         cleanup_after_success(
             video_path,
@@ -553,6 +630,8 @@ def run_clean_batch(
 ) -> tuple[int, int]:
     downloads_dir_path = Path(downloads_dir)
     clean_dir_path = Path(clean_dir)
+    if run and not debug_no_delete:
+        sweep_clean_temp_artifacts(clean_dir_path)
 
     targets = resolve_inputs(input_source)
     failures = 0

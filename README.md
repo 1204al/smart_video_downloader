@@ -81,8 +81,9 @@ stateDiagram-v2
 ## Debug mode (`.env`)
 
 - `DEBUG=true` enables verbose logs
-- `DEBUG=true` keeps intermediate artifacts (no-delete mode in download/clean steps)
+- `DEBUG=true` keeps intermediate artifacts (no-delete mode in download/clean steps), including temp directories and generated command scripts
 - `DEBUG=true` uses lighter download quality (`test`) in pipeline
+- default (`DEBUG=false`): clean step aggressively removes temp artifacts in `clean/` (`.tmp_*`, `*.ffmpeg_commands.sh`), including stale leftovers and failure artifacts, while preserving final `*.clean.*` outputs
 
 ## Tests
 
